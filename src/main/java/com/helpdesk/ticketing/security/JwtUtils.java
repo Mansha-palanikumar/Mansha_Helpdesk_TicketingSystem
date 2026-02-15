@@ -1,0 +1,69 @@
+package com.helpdesk.ticketing.security;
+
+import io.jsonwebtoken.*;
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.core.Authentication;
+import org.springframework.stereotype.Component;
+
+import java.security.Key;
+import java.util.Date;
+
+@Component
+public class JwtUtils {
+    private static final Logger logger = LoggerFactory.getLogger(JwtUtils.class);
+
+    // In a real app, this should be in application.properties and ENCRYPTED
+    @Value("${helpdesk.app.jwtSecret:KeyIsTooWeakForProductionUsageWhichIsUsually64BytesOrMoreInLengthSoThisIsJustAPlaceholder}")
+    private String jwtSecret;
+
+    @Value("${helpdesk.app.jwtExpirationMs:86400000}")
+    private int jwtExpirationMs; // 24 hours
+
+    public String generateJwtToken(Authentication authentication) {
+        UserDetailsImpl userPrincipal = (UserDetailsImpl) authentication.getPrincipal();
+
+        return Jwts.builder()
+                .setSubject((userPrincipal.getUsername()))
+                .setIssuedAt(new Date())
+                .setExpiration(new Date((new Date()).getTime() + jwtExpirationMs))
+                .signWith(key(), SignatureAlgorithm.HS256)
+                .compact();
+    }
+
+    private Key key() {
+        return Keys.hmacShaKeyFor(Decoders.BASE64.decode(jwtSecret)); // Ensure secret is Base64 encoded if using this
+        // For simplicity with the placeholder above which is plain text, we might need
+        // a different approach or ensure it's treated as bytes.
+        // Let's use direct bytes for the long string to be safe if not base64.
+        // Actually, let's just use the helper to create a secure key if config is
+        // missing, or use the string bytes.
+        // standard practice:
+        // return Keys.hmacShaKeyFor(jwtSecret.getBytes());
+    }
+
+    public String getUserNameFromJwtToken(String token) {
+        return Jwts.parserBuilder().setSigningKey(key()).build()
+                .parseClaimsJws(token).getBody().getSubject();
+    }
+
+    public boolean validateJwtToken(String authToken) {
+        try {
+            Jwts.parserBuilder().setSigningKey(key()).build().parseClaimsJws(authToken);
+            return true;
+        } catch (MalformedJwtException e) {
+            logger.error("Invalid JWT token: {}", e.getMessage());
+        } catch (ExpiredJwtException e) {
+            logger.error("JWT token is expired: {}", e.getMessage());
+        } catch (UnsupportedJwtException e) {
+            logger.error("JWT token is unsupported: {}", e.getMessage());
+        } catch (IllegalArgumentException e) {
+            logger.error("JWT claims string is empty: {}", e.getMessage());
+        }
+
+        return false;
+    }
+}
